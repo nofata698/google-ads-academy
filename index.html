@@ -295,9 +295,10 @@ window.SIMS = {
 
 /* ================= ÉTAT ================= */
 const KEY='gads_academy_v1';
-const DEFAULT={xp:0, done:{}, stars:{}, streak:0, lastDay:null, badges:{}, certs:{}};
+const DEFAULT={xp:0, done:{}, stars:{}, streak:0, lastDay:null, badges:{}, certs:{}, ex:{tried:{},solved:{}}, exams:[], notes:''};
 let S = load();
-function load(){ try{return Object.assign({},DEFAULT,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){return Object.assign({},DEFAULT);} }
+function load(){ let o; try{o=Object.assign({},DEFAULT,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){o=Object.assign({},DEFAULT);}
+  o.ex=o.ex||{}; o.ex.tried=o.ex.tried||{}; o.ex.solved=o.ex.solved||{}; o.exams=o.exams||[]; if(typeof o.notes!=='string')o.notes=''; return o; }
 function save(){ localStorage.setItem(KEY, JSON.stringify(S)); }
 
 function touchStreak(){
@@ -388,32 +389,44 @@ function renderStep(){
   el.innerHTML=head+h;
   el.scrollTop=0; window.scrollTo(0,0);
 }
+function exKey(xi){ return (LEVELS[cur.i]?LEVELS[cur.i].id:'?')+':e'+xi; }
+function hasBlanks(ex){ return ex.type==='calc' && ex.fields && ex.fields.some(f=>f.answer!==undefined && (f.given===undefined||f.given==='')); }
 function renderEx(ex,xi){
-  let h=`<div class="ex"><div class="lab">🏋️ Exercice</div><p style="color:var(--dim);margin:.4rem 0">${ex.prompt}</p>`;
-  if(ex.type==='calc' && ex.fields){
+  const key=exKey(xi), solved=S.ex.solved[key];
+  let h=`<div class="ex"><div class="lab">🏋️ Exercice${solved?' · <span style="color:var(--green)">réussi ✓</span>':''}</div><p style="color:var(--dim);margin:.4rem 0">${ex.prompt}</p>`;
+  if(hasBlanks(ex)){
     ex.fields.forEach((f,fi)=>{
       if(f.given!==undefined && f.given!=='') h+=`<div class="field"><span>${f.label}</span><span class="given">${f.given}</span></div>`;
-      else h+=`<div class="field"><span>${f.label}</span><input data-x="${xi}" data-f="${fi}" inputmode="decimal" placeholder="?"></div>`;
+      else h+=`<div class="field"><span>${f.label}</span><input data-x="${xi}" data-f="${fi}" inputmode="decimal" placeholder="ta réponse"></div>`;
     });
-    h+=`<button class="btn sm" style="margin-top:.5rem" onclick="checkEx(${xi})">Vérifier</button>`;
+    h+=`<div class="ft-actions" style="margin-top:.6rem"><button class="btn sm" onclick="checkEx(${xi})">Vérifier</button><button class="btn sm ghost" id="exsol${xi}" onclick="revealEx(${xi})">Je sèche</button></div>`;
+    h+=`<div class="feedbk" id="exfb${xi}"></div>`;
+    h+=`<div class="feedbk good" id="exsolbox${xi}" style="margin-top:.5rem"><b>Solution :</b> ${ex.solution}</div>`;
+  } else {
+    h+=`<button class="btn sm ghost" onclick="revealEx(${xi})">Réfléchis, puis affiche le corrigé</button><div class="feedbk good" id="exsolbox${xi}" style="margin-top:.5rem"><b>Corrigé :</b> ${ex.solution}</div>`;
   }
-  h+=`<details style="margin-top:.6rem"><summary style="color:var(--green);cursor:pointer;font-weight:600;font-size:.88rem">Voir la solution</summary><div class="feedbk good show" style="margin-top:.5rem">${ex.solution}</div></details>`;
-  h+=`<div class="feedbk" id="exfb${xi}"></div></div>`;
+  if(ex.hint) h+=`<details style="margin-top:.5rem"><summary style="color:var(--gold);cursor:pointer;font-size:.82rem;font-weight:600">💡 Indice</summary><p style="color:var(--dim);font-size:.86rem;margin-top:.4rem">${ex.hint}</p></details>`;
+  h+=`</div>`;
   return h;
 }
 window.checkEx=function(xi){
-  const ex=LEVELS[cur.i].data.exercises[xi]; let good=0,tot=0;
-  document.querySelectorAll(`input[data-x="${xi}"]`).forEach(inp=>{
-    const f=ex.fields[+inp.dataset.f]; tot++;
+  const ex=LEVELS[cur.i].data.exercises[xi], key=exKey(xi);
+  const inputs=document.querySelectorAll(`input[data-x="${xi}"]`);
+  let filled=0; inputs.forEach(i=>{ if(i.value.trim()!=='') filled++; });
+  if(filled<inputs.length){ toast('✍️ Remplis toutes les cases avant de vérifier'); return; }
+  let good=0,tot=0;
+  inputs.forEach(inp=>{ const f=ex.fields[+inp.dataset.f]; tot++;
     const val=parseFloat((inp.value||'').replace(',','.').replace(/[€%×x\s]/gi,''));
-    const tol=Math.max(Math.abs(f.answer)*0.03,0.05);
-    inp.classList.remove('ok','ko');
-    if(!isNaN(val)&&Math.abs(val-f.answer)<=tol){inp.classList.add('ok');good++;} else if(inp.value.trim()!==''){inp.classList.add('ko');}
+    const tol=Math.max(Math.abs(f.answer)*0.03,0.05); inp.classList.remove('ok','ko');
+    if(!isNaN(val)&&Math.abs(val-f.answer)<=tol){inp.classList.add('ok');good++;} else inp.classList.add('ko');
   });
+  S.ex.tried[key]=true;
   const fb=document.getElementById('exfb'+xi); fb.className='feedbk show '+(good===tot?'good':'bad');
-  fb.textContent = good===tot? `✅ Parfait, ${good}/${tot} !` : `${good}/${tot} — réessaie ou regarde la solution.`;
-  if(good===tot){ addXp(5); }
+  if(good===tot){ fb.textContent=`✅ Bravo, ${good}/${tot} !`; if(!S.ex.solved[key]){S.ex.solved[key]=true; addXp(6);} const sb=document.getElementById('exsolbox'+xi); if(sb)sb.classList.add('show'); }
+  else { fb.textContent=`${good}/${tot} — corrige les cases rouges et revérifie (ou « Je sèche »).`; }
+  save();
 };
+window.revealEx=function(xi){ const key=exKey(xi); S.ex.tried[key]=true; save(); const sb=document.getElementById('exsolbox'+xi); if(sb)sb.classList.add('show'); const b=document.getElementById('exsol'+xi); if(b)b.style.display='none'; };
 function renderQuiz(c){
   const qs=cur.quizState, q=c.quiz[qs.idx];
   return `<div class="lv-top"><b>Question ${qs.idx+1}/${c.quiz.length}</b><span class="hearts">${'❤️'.repeat(qs.hearts)}${'🖤'.repeat(3-qs.hearts)}</span></div>
@@ -571,20 +584,27 @@ window.cp=function(i){ const t=window._prompts[i].p; navigator.clipboard?.writeT
 function renderProfile(){
   const L=buildLevels(), doneN=Object.keys(S.done).filter(k=>L.some(l=>l.id===k)).length;
   const lvl=Math.floor(S.xp/100)+1, totalStars=Object.values(S.stars).reduce((a,b)=>a+b,0);
+  const exT=Object.keys(S.ex.tried).length, exS=Object.keys(S.ex.solved).length, exRate=exT?Math.round(exS/exT*100):0;
+  const examAvg=S.exams.length?Math.round(S.exams.reduce((a,x)=>a+(x.pct||0),0)/S.exams.length):0;
   let h=`<div class="pf-hero"><div style="font-size:3rem">🎯</div><div class="lvlnum">Niveau ${lvl}</div><p style="color:var(--dim)">${S.xp} XP · plus que ${100-(S.xp%100)} XP pour le niveau ${lvl+1}</p></div>
    <div class="grid2">
      <div class="stat-card"><div class="v">${doneN}/${L.length}</div><div class="l">Niveaux finis</div></div>
      <div class="stat-card"><div class="v">${totalStars}</div><div class="l">⭐ étoiles</div></div>
+     <div class="stat-card"><div class="v">✍️ ${exRate}%</div><div class="l">Réussite exos (${exS}/${exT})</div></div>
+     <div class="stat-card"><div class="v">📝 ${examAvg}%</div><div class="l">Moy. examens (${S.exams.length})</div></div>
+     <div class="stat-card"><div class="v">🎓 ${Object.keys(S.certs||{}).length}/${(window.CERTS||[]).length}</div><div class="l">Examens blancs réussis</div></div>
      <div class="stat-card"><div class="v">🔥 ${S.streak||0}</div><div class="l">Jours d'affilée</div></div>
      <div class="stat-card"><div class="v">${Object.keys(S.badges).length}/${BADGES.length}</div><div class="l">Badges</div></div>
-     <div class="stat-card"><div class="v">🎓 ${Object.keys(S.certs||{}).length}/${(window.CERTS||[]).length}</div><div class="l">Examens blancs réussis</div></div>
      <div class="stat-card"><div class="v">⚡ ${S.xp}</div><div class="l">XP total</div></div>
    </div>
    <h3 style="color:#fff;margin:1.4rem 0 .2rem">Badges</h3>
    <div class="badges">${BADGES.map(b=>`<div class="bdg ${S.badges[b.id]?'got':''}"><div>${b.e}</div><div class="bl">${b.l}</div></div>`).join('')}</div>
-   <button class="btn ghost" style="margin-top:1.6rem" onclick="resetAll()">Réinitialiser ma progression</button>
+   <h3 style="color:#fff;margin:1.6rem 0 .4rem">📝 Mes notes</h3>
+   <textarea id="notesArea" placeholder="Note ici tes apprentissages, tes chiffres clés, tes choses à tester…" style="width:100%;min-height:130px;background:var(--card);border:1px solid var(--line);border-radius:12px;color:var(--text);padding:.9rem;font-family:inherit;font-size:.92rem;resize:vertical">${(S.notes||'').replace(/</g,'&lt;')}</textarea>
+   <button class="btn ghost" style="margin-top:1.4rem" onclick="resetAll()">Réinitialiser ma progression</button>
    <p style="color:var(--mute);font-size:.74rem;text-align:center;margin-top:1rem">Ads Academy · contenu pédagogique indépendant · liens officiels Google. Installe l'app : menu navigateur → « Sur l'écran d'accueil ».</p>`;
   document.getElementById('sc-profile').innerHTML=h;
+  const na=document.getElementById('notesArea'); if(na) na.oninput=function(){ S.notes=na.value; save(); };
 }
 window.resetAll=function(){ if(confirm('Effacer toute ta progression ?')){ S=Object.assign({},DEFAULT); save(); paintXp(); go('map'); } };
 
@@ -684,6 +704,7 @@ window.examAns=function(k){
 window.examNext=function(){ const e=cexam; e.i++; if(e.i>=e.qs.length){examFinish();return;} renderExam(); };
 function examFinish(){
   const e=cexam, pct=Math.round(e.correct/e.qs.length*100), passed=pct>=80, mins=Math.max(1,Math.round((Date.now()-e.t0)/60000));
+  S.exams.push({cert:e.c.id,pct:pct,passed:passed}); if(S.exams.length>200)S.exams=S.exams.slice(-200); save();
   const el=document.getElementById('sc-level');
   if(passed){
     S.certs=S.certs||{}; const first=!S.certs[e.c.id]; S.certs[e.c.id]=Math.max(S.certs[e.c.id]||0,pct);
